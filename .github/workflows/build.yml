@@ -1,0 +1,112 @@
+name: Build
+
+on:
+  pull_request:
+    branches: [main]
+  push:
+    branches: [main]
+
+concurrency:
+  group: build-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    name: Analyze, test, build APK
+    runs-on: ubuntu-latest
+    permissions:
+      # Needed only by the release step on pushes to main.
+      contents: write
+    env:
+      FLUTTER_VERSION: 3.50.2
+      BUILD_NAME: 0.1.${{ github.run_number }}
+      BUILD_NUMBER: ${{ github.run_number }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: subosito/flutter-action@1a449444c387b1966244ae4d4f8c696479add0b2 # v2.23.0
+        with:
+          channel: stable
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          cache: true
+
+      - name: Get packages
+        run: flutter pub get
+
+      - name: Analyze
+        run: flutter analyze
+
+      - name: Test
+        run: flutter test
+
+      - name: Set up release signing
+        env:
+          KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+          IS_MAIN_PUSH: ${{ github.event_name == 'push' && github.ref == 'refs/heads/main' }}
+        run: |
+          if [ -z "$KEYSTORE_BASE64" ]; then
+            if [ "$IS_MAIN_PUSH" = "true" ]; then
+              echo "::error::Release keystore secret is missing; refusing to publish a debug-signed APK."
+              exit 1
+            fi
+            echo "No release keystore available (e.g. pull request from a fork); building with the debug key."
+            exit 0
+          fi
+          echo "$KEYSTORE_BASE64" | base64 --decode > "$RUNNER_TEMP/release.jks"
+          echo "ANDROID_KEYSTORE_PATH=$RUNNER_TEMP/release.jks" >> "$GITHUB_ENV"
+
+      - name: Build release APK
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+          ANDROID_KEY_PASSWORD: ${{ secrets.ANDROID_KEY_PASSWORD }}
+        run: |
+          flutter build apk --release \
+            --build-name "$BUILD_NAME" --build-number "$BUILD_NUMBER"
+          cp build/app/outputs/flutter-apk/app-release.apk "counter-pick-v$BUILD_NAME.apk"
+
+      - name: Check APK signature
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+          ANDROID_KEY_ALIAS: ${{ secrets.ANDROID_KEY_ALIAS }}
+        run: |
+          APKSIGNER=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)apksigner
+          APK_CERT=$("$APKSIGNER" verify --print-certs "counter-pick-v$BUILD_NAME.apk" \
+            | grep -m1 'certificate SHA-256 digest' | awk '{print $NF}')
+          echo "APK certificate SHA-256: $APK_CERT"
+          if [ -n "${ANDROID_KEYSTORE_PATH:-}" ]; then
+            KEY_CERT=$(keytool -list -v -keystore "$ANDROID_KEYSTORE_PATH" \
+              -storepass "$ANDROID_KEYSTORE_PASSWORD" -alias "$ANDROID_KEY_ALIAS" \
+              | grep -m1 'SHA256:' | awk '{print $2}' | tr -d ':' | tr 'A-F' 'a-f')
+            if [ "$APK_CERT" != "$KEY_CERT" ]; then
+              echo "::error::APK is not signed with the release key."
+              exit 1
+            fi
+            echo "APK is signed with the release key."
+          fi
+
+      - name: Publish GitHub Release
+        if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+        uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3.0.5
+        with:
+          tag_name: v${{ env.BUILD_NAME }}
+          name: Counter Pick v${{ env.BUILD_NAME }}
+          target_commitish: ${{ github.sha }}
+          body: |
+            Signed Android build of commit ${{ github.sha }}.
+            Download `counter-pick-v${{ env.BUILD_NAME }}.apk` on your phone and open it to install.
+          files: counter-pick-v${{ env.BUILD_NAME }}.apk
+          fail_on_unmatched_files: true
+          make_latest: 'true'
+
+      - name: Remove keystore
+        if: always()
+        run: rm -f "$RUNNER_TEMP/release.jks"
