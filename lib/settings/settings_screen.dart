@@ -20,6 +20,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   bool _loading = true;
   String? _savedKey;
+  String? _storageError;
 
   bool _loadingModels = false;
   List<GeminiModel> _models = const [];
@@ -43,15 +44,40 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _load() async {
-    final key = await widget.store.readApiKey();
-    final model = await widget.store.readModel();
+    String? key;
+    String? model;
+    String? error;
+    try {
+      key = await widget.store.readApiKey();
+    } catch (e) {
+      error =
+          'Could not read the saved key ($e). Paste it again to replace it.';
+    }
+    try {
+      model = await widget.store.readModel();
+    } catch (e) {
+      error ??= 'Could not read the saved model ($e).';
+    }
     if (!mounted) return;
     setState(() {
       _savedKey = key;
       _modelController.text = model ?? '';
+      _storageError = error;
       _loading = false;
     });
     if (key != null) await _loadModels();
+  }
+
+  /// Runs a storage action and shows a message instead of crashing if the
+  /// phone's storage fails. Returns true on success.
+  Future<bool> _guard(Future<void> Function() action) async {
+    try {
+      await action();
+      return true;
+    } catch (e) {
+      if (mounted) _snack('Could not save: $e');
+      return false;
+    }
   }
 
   Future<void> _saveKey() async {
@@ -60,11 +86,12 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _snack('Paste your Gemini API key first.');
       return;
     }
-    await widget.store.saveApiKey(key);
+    if (!await _guard(() => widget.store.saveApiKey(key))) return;
     if (!mounted) return;
     _keyController.clear();
     setState(() {
       _savedKey = key;
+      _storageError = null;
       _testResult = null;
     });
     _snack('Key saved.');
@@ -72,7 +99,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
   }
 
   Future<void> _removeKey() async {
-    await widget.store.removeApiKey();
+    if (!await _guard(widget.store.removeApiKey)) return;
     if (!mounted) return;
     setState(() {
       _savedKey = null;
@@ -104,7 +131,7 @@ class _SettingsScreenState extends State<SettingsScreen> {
 
   Future<void> _saveModel(String model) async {
     final id = normalizeModelId(model);
-    await widget.store.saveModel(id);
+    if (!await _guard(() => widget.store.saveModel(id))) return;
     if (!mounted) return;
     setState(() {
       _modelController.text = id;
@@ -119,7 +146,8 @@ class _SettingsScreenState extends State<SettingsScreen> {
       _snack('Save a key and choose a model first.');
       return;
     }
-    await widget.store.saveModel(model);
+    if (!await _guard(() => widget.store.saveModel(model))) return;
+    if (!mounted) return;
     setState(() {
       _testing = true;
       _testResult = null;
@@ -160,6 +188,16 @@ class _SettingsScreenState extends State<SettingsScreen> {
           : ListView(
               padding: const EdgeInsets.all(16),
               children: [
+                if (_storageError != null) ...[
+                  Text(
+                    _storageError!,
+                    key: const Key('storageError'),
+                    style: TextStyle(
+                      color: Theme.of(context).colorScheme.error,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                ],
                 _section(context, 'Gemini API key'),
                 if (_savedKey == null) ..._keyInput() else ..._savedKeyRow(),
                 const SizedBox(height: 24),

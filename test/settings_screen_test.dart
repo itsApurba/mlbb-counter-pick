@@ -136,4 +136,27 @@ void main() {
       findsOneWidget,
     );
   });
+
+  testWidgets('a storage read failure still shows a usable screen', (
+    tester,
+  ) async {
+    store = SettingsStore(
+      keyStorage: BrokenKeyStorage(),
+      prefs: await SharedPreferences.getInstance(),
+    );
+    await pump(tester);
+
+    expect(find.byType(CircularProgressIndicator), findsNothing);
+    expect(find.byKey(const Key('storageError')), findsOneWidget);
+    expect(find.byKey(const Key('apiKeyField')), findsOneWidget);
+
+    await tester.enterText(
+      find.byKey(const Key('apiKeyField')),
+      'AIzaGoodKey1234',
+    );
+    await tester.tap(find.byKey(const Key('saveKeyButton')));
+    await tester.pumpAndSettle();
+    expect(find.text('AIza…1234'), findsOneWidget);
+    expect(find.byKey(const Key('storageError')), findsNothing);
+  });
 }

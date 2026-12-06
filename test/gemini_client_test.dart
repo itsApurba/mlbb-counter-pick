@@ -166,4 +166,37 @@ void main() {
       expect(() => client.testModel('k', 'm'), throwsA(isA<GeminiException>()));
     });
   });
+
+  test('a non-JSON 200 response becomes GeminiException', () async {
+    final client = GeminiClient(
+      httpClient: MockClient((_) async => http.Response('<html>oops', 200)),
+    );
+    expect(() => client.listModels('k'), throwsA(isA<GeminiException>()));
+    expect(() => client.testModel('k', 'm'), throwsA(isA<GeminiException>()));
+  });
+
+  test('replyText handles odd shapes', () {
+    expect(replyText({}), '(empty reply)');
+    expect(
+      replyText({
+        'candidates': ['x'],
+      }),
+      '(empty reply)',
+    );
+    expect(
+      replyText({
+        'candidates': [
+          {
+            'content': {
+              'parts': [
+                {'text': 'O'},
+                {'text': 'K '},
+              ],
+            },
+          },
+        ],
+      }),
+      'OK',
+    );
+  });
 }

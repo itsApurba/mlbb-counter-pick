@@ -87,6 +87,17 @@ String errorMessageFromBody(String body) {
   return body.isEmpty ? 'Unknown error' : body;
 }
 
+/// Decodes a JSON object body, turning bad bodies into [GeminiException].
+Map<String, dynamic> decodeJsonObject(String body) {
+  try {
+    final decoded = jsonDecode(body);
+    if (decoded is Map<String, dynamic>) return decoded;
+  } on FormatException {
+    // Handled below.
+  }
+  throw const GeminiException('Unexpected response from Gemini.');
+}
+
 /// Small client for the Gemini REST API. The key is sent in the
 /// `x-goog-api-key` header, never in the URL.
 class GeminiClient {
@@ -131,7 +142,7 @@ class GeminiClient {
           statusCode: response.statusCode,
         );
       }
-      final json = jsonDecode(response.body) as Map<String, dynamic>;
+      final json = decodeJsonObject(response.body);
       models.addAll(parseModels(json));
       final next = json['nextPageToken'];
       pageToken = next is String && next.isNotEmpty ? next : null;
@@ -163,7 +174,7 @@ class GeminiClient {
         statusCode: response.statusCode,
       );
     }
-    return replyText(jsonDecode(response.body) as Map<String, dynamic>);
+    return replyText(decodeJsonObject(response.body));
   }
 
   void close() => _http.close();
@@ -172,7 +183,9 @@ class GeminiClient {
 /// Joins the text parts of the first candidate in a generateContent reply.
 String replyText(Map<String, dynamic> json) {
   final candidates = json['candidates'];
-  if (candidates is List && candidates.isNotEmpty) {
+  if (candidates is List &&
+      candidates.isNotEmpty &&
+      candidates.first is Map<String, dynamic>) {
     final content = (candidates.first as Map<String, dynamic>)['content'];
     if (content is Map<String, dynamic> && content['parts'] is List) {
       final text = (content['parts'] as List)

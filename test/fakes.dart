@@ -13,3 +13,15 @@ class FakeKeyStorage implements KeyStorage {
   @override
   Future<void> delete() async => value = null;
 }
+
+/// Secure storage that fails, like a phone whose keystore was reset.
+class BrokenKeyStorage implements KeyStorage {
+  @override
+  Future<String?> read() async => throw Exception('Failed to unwrap key');
+
+  @override
+  Future<void> write(String v) async {}
+
+  @override
+  Future<void> delete() async {}
+}

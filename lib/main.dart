@@ -5,6 +5,7 @@ import 'settings/settings_screen.dart';
 import 'settings/settings_store.dart';
 
 void main() {
+  WidgetsFlutterBinding.ensureInitialized();
   runApp(
     CounterPickApp(
       store: SettingsStore(keyStorage: SecureKeyStorage()),
